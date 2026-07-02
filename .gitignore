@@ -1,0 +1,5 @@
+redis_monitor
+redis_monitor.exe
+dist/
+*.log
+.DS_Store

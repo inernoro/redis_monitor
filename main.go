@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -29,22 +30,40 @@ var counter = struct {
 
 var sum = 0
 var count = 0
+var reportInterval time.Duration
+var topN int
 
 func main() {
+	interval := flag.Duration("interval", 5*time.Second, "summary print interval")
+	top := flag.Int("top", 10, "number of items to show for each category")
+	flag.Parse()
+
+	if *interval <= 0 {
+		fmt.Fprintln(os.Stderr, "interval must be greater than 0")
+		os.Exit(2)
+	}
+	if *top <= 0 {
+		fmt.Fprintln(os.Stderr, "top must be greater than 0")
+		os.Exit(2)
+	}
+
+	reportInterval = *interval
+	topN = *top
 	Monitor()
 }
 
 func Monitor() {
-	//ScannerInput()
-	//printNode()
 	go printLoop()
 	scanner()
+	if sum > 0 {
+		printNode()
+	}
 	fmt.Println("exit")
 }
 func printLoop() {
 	for {
 		printNode()
-		time.Sleep(time.Duration(5) * time.Second)
+		time.Sleep(reportInterval)
 
 	}
 }
@@ -55,7 +74,10 @@ func scanner() {
 		line, err := scanner.ReadString('\n')
 		if err != nil {
 			if err == io.EOF {
-				fmt.Printf("%#v\n", line)
+				if strings.TrimSpace(line) != "" {
+					sum = sum + 1
+					readerRedisMessage(line)
+				}
 				break
 			}
 			panic(err)
@@ -76,7 +98,7 @@ func printNode() {
 	sortData("map_host", counter.mapHost, &sb)
 	var avg = 0
 	if sum != 0 {
-		avg = sum / (5 * count)
+		avg = sum / (intervalSeconds() * count)
 	}
 	sb.WriteString("====(sum:" + strconv.Itoa(sum) + " / avg:" + strconv.Itoa(avg) + ")====\n")
 	fmt.Print(sb.String())
@@ -102,12 +124,11 @@ func sortData(title string, barVal map[string]int, sb *strings.Builder) {
 	//先排序
 	sort.Sort(sort.Reverse(pl))
 	var td = pl
-	//取前十
-	if len(pl) > 10 {
-		td = pl[0:10]
+	if len(pl) > topN {
+		td = pl[0:topN]
 	}
 	for _, k := range td {
-		var node = k.Key + "：" + strconv.Itoa(k.Value) + " avg :" + strconv.Itoa(k.Value/count/5)
+		var node = k.Key + "：" + strconv.Itoa(k.Value) + " avg :" + strconv.Itoa(k.Value/count/intervalSeconds())
 		node = strings.Replace(node, "\n", "", -1)
 		sb.WriteString(node + "\n")
 	}
@@ -118,24 +139,12 @@ func (p PairList) Len() int           { return len(p) }
 func (p PairList) Less(i, j int) bool { return p[i].Value < p[j].Value }
 func (p PairList) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
 
-func ScannerInput() {
-	fi, err := os.Open("D:/proj/goredis/m2.log")
-	if err != nil {
-		fmt.Printf("Error: %s\n", err)
-		return
+func intervalSeconds() int {
+	seconds := int(reportInterval.Seconds())
+	if seconds < 1 {
+		return 1
 	}
-	defer fi.Close()
-
-	br := bufio.NewReader(fi)
-	i := 0
-	for {
-		i++
-		a, _, c := br.ReadLine()
-		if c == io.EOF {
-			break
-		}
-		readerRedisMessage(string(a))
-	}
+	return seconds
 }
 
 func readerRedisMessage(message string) {
@@ -147,9 +156,7 @@ func readerRedisMessage(message string) {
 	}
 	for i := 0; i < len(messageList); i++ {
 		element := messageList[i]
-		element = strings.Trim(element, "[")
-		element = strings.Trim(element, "]")
-		element = strings.Trim(element, "\"")
+		element = strings.Trim(element, "[]\"\r\n")
 		_, err := strconv.ParseFloat(messageList[0], 2)
 		if err != nil || len(messageList[0]) != 17 {
 			continue
@@ -162,6 +169,9 @@ func readerRedisMessage(message string) {
 			}
 			//ip端口
 			host := strings.Split(element, ":")
+			if len(host) == 0 || host[0] == "" {
+				continue
+			}
 			ip := host[0]
 			counter.mapIp[ip] = counter.mapIp[ip] + 1
 			counter.mapHost[element] = counter.mapHost[element] + 1
